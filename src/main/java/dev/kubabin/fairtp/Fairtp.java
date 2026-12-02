@@ -251,6 +251,11 @@ public class Fairtp {
                         this::rtpCommand
                 )
         );
+        dispatcher.register(
+                Commands.literal("home").executes(
+                        this::homeCommand
+                )
+        );
     }
 
     @SubscribeEvent
@@ -305,5 +310,21 @@ public class Fairtp {
         ServerChunkCache chunks = level.getChunkSource();
         Thread.ofVirtual().name("fairtp-rtp-" + player.getUUID()).start(() -> searchAndTeleport(player, level, area, chunks));
         return Command.SINGLE_SUCCESS;
+    }
+    // A simple /home command that teleports the player to their bed (spawnpoint)
+    private int homeCommand(CommandContext<CommandSourceStack> context) {
+        ServerPlayer player;
+        try {
+            player = context.getSource().getPlayerOrException();
+        } catch (Exception e){
+            context.getSource().sendFailure(Component.literal("You must be a player to run this command."));
+            return 0;
+        }
+        BlockPos respawnPos = player.getRespawnPosition();
+        if (respawnPos == null){
+            context.getSource().sendFailure(Component.literal("You don't have a spawn point set. Use //spawn to go to spawn."));
+            return 0;
+        }
+        player.teleportTo(respawnPos);
     }
 }
