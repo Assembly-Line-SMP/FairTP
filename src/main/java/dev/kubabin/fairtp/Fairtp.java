@@ -9,12 +9,14 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundMoveVehiclePacket;
 import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -23,7 +25,9 @@ import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -64,7 +68,60 @@ public class Fairtp {
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
     }
 
+    // Teleport the player ensuring that:
+    // - whatever they are riding is also teleported
+    // - they are placed in the center of the block
+    public static void mountSafeTeleport(ServerPlayer player, ServerLevel level, BlockPos pos) {
+        Entity vehicle = player.getRootVehicle();
+        boolean hasVehicle = vehicle != player && vehicle.canChangeDimensions(player.level(), level);
 
+        if (player.isPassenger()) {
+            player.stopRiding();
+        }
+
+        player.setDeltaMovement(Vec3.ZERO);
+        player.fallDistance = 0.0F;
+
+        Vec3 targetPos = new Vec3(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
+
+        if (player.serverLevel() == level) {
+            player.teleportTo(level, pos.getX(), pos.getY(), pos.getZ(), Set.of(), player.getYRot(), player.getXRot());
+        } else {
+            DimensionTransition playerTransition = new DimensionTransition(
+                    level,
+                    targetPos,
+                    Vec3.ZERO,
+                    player.getYRot(),
+                    player.getXRot(),
+                    DimensionTransition.DO_NOTHING
+            );
+            player.changeDimension(playerTransition);
+        }
+
+        if (hasVehicle && vehicle.isAlive()) {
+            vehicle.setDeltaMovement(Vec3.ZERO);
+            vehicle.fallDistance = 0.0F;
+
+            Entity movedVehicle;
+            if (vehicle.level() == level) {
+                vehicle.teleportTo(level, pos.getX(), pos.getY(), pos.getZ(), Set.of(), player.getYRot(), player.getXRot());
+                movedVehicle = vehicle;
+            } else {
+                movedVehicle = vehicle.changeDimension(new DimensionTransition(
+                        level, targetPos, Vec3.ZERO, player.getYRot(), player.getXRot(), DimensionTransition.DO_NOTHING
+                ));
+            }
+
+            if (movedVehicle != null && movedVehicle.isAlive()) {
+                player.startRiding(movedVehicle, true);
+                // Sync vehicle position to client and reset server movement check
+                player.connection.resetPosition();
+                player.connection.send(new ClientboundMoveVehiclePacket(movedVehicle));
+            }
+        }
+        player.sendSystemMessage(Component.literal("Teleported!")
+                .withStyle(style -> style.withColor(0x00ff00)));
+    }
     private boolean isAvailable(ServerPlayer player, ServerLevel level) {
         return level.getServer().getPlayerList().getPlayer(player.getUUID()) == player
                 && !player.isRemoved() && player.isAlive() && player.serverLevel() == level;
@@ -192,13 +249,7 @@ public class Fairtp {
                         if (pos == null) {
                             return false;
                         }
-                        if (!player.teleportTo(level, pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5,
-                                Set.of(), player.getYRot(), player.getXRot())) {
-                            return false;
-                        }
-                        player.setDeltaMovement(0, 0, 0);
-                        player.resetFallDistance();
-                        player.sendSystemMessage(Component.literal("Teleported to a random location!").withColor(0x00ff00));
+                        mountSafeTeleport(player, level, pos);
                         return true;
                     }).join();
                     if (finished) {
@@ -266,12 +317,11 @@ public class Fairtp {
     private int spawnCommand(CommandContext<CommandSourceStack> context){
         BlockPos spawnPos = context.getSource().getLevel().getSharedSpawnPos();
         try {
-            context.getSource().getPlayerOrException().teleportTo(spawnPos.getX(), spawnPos.getY(), spawnPos.getZ());
+            mountSafeTeleport(context.getSource().getPlayerOrException(), context.getSource().getLevel(), spawnPos);
         } catch (Exception e) {
             context.getSource().sendFailure(Component.literal("This command can only be run by a player."));
             return 0;
         }
-        context.getSource().sendSuccess(() -> Component.literal("Teleported to spawn!").withColor(0x00ff00), false);
         return Command.SINGLE_SUCCESS;
     }
     private int rtpCommand(CommandContext<CommandSourceStack> context){
@@ -322,9 +372,10 @@ public class Fairtp {
         }
         BlockPos respawnPos = player.getRespawnPosition();
         if (respawnPos == null){
-            context.getSource().sendFailure(Component.literal("You don't have a spawn point set. Use //spawn to go to spawn."));
+            context.getSource().sendFailure(Component.literal("You don't have a spawn point set. Use /spawn to go to spawn."));
             return 0;
         }
-        player.teleportTo(respawnPos);
+        mountSafeTeleport(player, context.getSource().getLevel(), respawnPos);
+        return Command.SINGLE_SUCCESS;
     }
 }
