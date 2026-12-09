@@ -317,7 +317,10 @@ public class Fairtp {
     private int spawnCommand(CommandContext<CommandSourceStack> context){
         BlockPos spawnPos = context.getSource().getLevel().getSharedSpawnPos();
         try {
-            mountSafeTeleport(context.getSource().getPlayerOrException(), context.getSource().getLevel(), spawnPos);
+            // overworld
+            mountSafeTeleport(context.getSource().getPlayerOrException(),
+                    context.getSource().getLevel().getServer().overworld(),
+                    spawnPos);
         } catch (Exception e) {
             context.getSource().sendFailure(Component.literal("This command can only be run by a player."));
             return 0;
@@ -375,7 +378,7 @@ public class Fairtp {
             context.getSource().sendFailure(Component.literal("You don't have a spawn point set. Use /spawn to go to spawn."));
             return 0;
         }
-        mountSafeTeleport(player, context.getSource().getLevel(), respawnPos);
+        mountSafeTeleport(player, context.getSource().getLevel().getServer().overworld(), respawnPos);
         return Command.SINGLE_SUCCESS;
     }
 }
