@@ -15,6 +15,16 @@ repositories {
             url "https://chocolateminecraft.com/maven"
             name "Xaero's Maven"
         }
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url "https://cursemaven.com"
+                }
+            }
+            filter {
+                includeGroup "curse.maven"
+            }
+        }
     }
 }
 
@@ -119,6 +129,8 @@ dependencies {
     // Example project dependency using a sister or child project:
     // implementation project(":myproject")
     compileOnly "xaero.pac:open-parties-and-claims-neoforge-${minecraft_version}:${opac_version}"
+    compileOnly "curse.maven:ftb-chunks-forge-314906:10122163"
+    compileOnly "curse.maven:ftb-library-forge-404465:10116940"
 
     // For more info:
     // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html

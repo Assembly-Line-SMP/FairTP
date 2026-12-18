@@ -36,8 +36,6 @@ import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import org.slf4j.Logger;
-import xaero.pac.common.claims.player.api.IPlayerChunkClaimAPI;
-import xaero.pac.common.server.api.OpenPACServerAPI;
 
 import java.util.Comparator;
 import java.util.HashSet;
@@ -55,17 +53,22 @@ public class Fairtp {
     private static final int POSITIONS_PER_CHUNK = 8;
     private static final TicketType<UUID> RTP_TICKET = TicketType.create("fairtp_rtp", Comparator.<UUID>naturalOrder());
     private final Set<UUID> pendingTeleports = new HashSet<>();
+    private final ClaimAPI claims;
 
     // The constructor for the mod class is the first code that is run when your mod is loaded.
     // FML will recognize some parameter types like IEventBus or ModContainer and pass them in automatically.
     public Fairtp(ModContainer modContainer) {
-        // Register ourselves for server and other game events we are interested in.
-        // Note that this is necessary if and only if we want *this* class (Fairtp) to respond directly to events.
-        // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this);
 
         // Register our mod's ModConfigSpec so that FML can create and load the config file for us
         modContainer.registerConfig(ModConfig.Type.COMMON, Config.SPEC);
+        if (OpacAPI.isAvailable()) {
+            claims = new OpacAPI();
+        } else if (FTBClaimsAPI.isAvailable()) {
+            claims = new FTBClaimsAPI();
+        } else {
+            claims = new ClaimAPI() {};
+        }
     }
 
     // Teleport the player ensuring that:
@@ -135,12 +138,6 @@ public class Fairtp {
             player.sendSystemMessage(Component.literal("Random teleport cancelled because you died or changed dimensions.").withColor(0xff0000));
         }
         return true;
-    }
-
-    private boolean isUnclaimed(ServerLevel level, int x, int z) {
-        IPlayerChunkClaimAPI claim = OpenPACServerAPI.get(level.getServer()).getServerClaimsManager().get(
-                level.dimension().location(), x >> 4, z >> 4);
-        return claim == null;
     }
 
     private boolean isSafe(ServerLevel level, ServerPlayer player, BlockPos pos) {
@@ -220,7 +217,7 @@ public class Fairtp {
                 boolean canLoad = server.submit(() -> {
                     if (!isAvailable(player, level)
                             || !level.getWorldBorder().isWithinBounds(new BlockPos(x, level.getMinBuildHeight(), z))
-                            || !isUnclaimed(level, x, z)) {
+                            || claims.isClaimed(level, x, z)) {
                         return false;
                     }
                     chunks.addRegionTicket(RTP_TICKET, chunkPos, 0, player.getUUID());
@@ -242,7 +239,7 @@ public class Fairtp {
                         if (cancelIfUnavailable(player, level)) {
                             return true;
                         }
-                        if (!isUnclaimed(level, x, z)) {
+                        if (claims.isClaimed(level, x, z)) {
                             return false;
                         }
                         BlockPos pos = findSafePosition(level, player, area, x, z);
